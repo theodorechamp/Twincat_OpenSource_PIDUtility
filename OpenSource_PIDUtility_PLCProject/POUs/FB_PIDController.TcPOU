@@ -1,0 +1,227 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PIDController" Id="{5dfcca87-b412-4cf7-b1ed-2bbdef8836e5}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+:Current Version: V0.1
+
+:Description:
+:Error IDs:
+	100s: Error adding new element
+	200s: Error calculating proportional term
+	300s: Error calculating integral term
+	400s: Error	calculating derivative term
+
+
+
+*)
+
+FUNCTION_BLOCK FB_PIDController
+VAR_INPUT
+	PID_MODE	:	E_PID_MODE;
+	fSetpoint	:	LREAL;
+	fProcessValue :	LREAL;
+	stPIDConfig	:	ST_PIDConfig;
+END_VAR
+VAR_OUTPUT
+	fOutput		:	LREAL; //Controller output, between 0 and 1
+	bError		:	BOOL;
+	nErrID		:	UINT;
+END_VAR
+VAR CONSTANT
+	ERRORS_ARRAY_MAX_SIZE	:	INT	:=	1000;
+END_VAR
+VAR 
+	fError					:	LREAL;
+	fError_Last_Calc			:	LREAL;
+	fSum_of_Errors			:	LREAL;
+	fSum_of_Errors_LastTick	:	LREAL;
+	fErrors_Array			:	ARRAY[0..ERRORS_ARRAY_MAX_SIZE] OF LREAL;
+	fErrors_Array_Size		:	INT		:=	0;
+	
+	fOutput_Proportional	:	LREAL;
+	fOutput_Integral		:	LREAL;
+	fOutput_Derivative		:	LREAL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[CASE PID_MODE OF
+	E_PID_MODE.DISABLED:
+	//Do nothing
+		fOutput := 0;
+		bError := FALSE;
+		nErrID := 0;
+	E_PID_MODE.AUTO:
+		Auto();
+END_CASE
+
+
+
+							
+
+
+]]></ST>
+    </Implementation>
+    <Method Name="AddError" Id="{7da9f37a-a5ba-4e9b-9056-0f7159bc6759}">
+      <Declaration><![CDATA[(*
+Adds a new fError value to the fErrors_Array. Returns TRUE if value was successfully added
+*)
+
+METHOD PRIVATE AddError : BOOL
+VAR_INPUT
+	fError		:	LREAL;
+END_VAR
+VAR
+	_i			:	INT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[FOR _i := 0 TO fErrors_Array_Size DO
+	fErrors_Array[_i+1] := fErrors_Array[_i];
+END_FOR
+
+fErrors_Array[0]	:= fError;
+
+IF fErrors_Array_Size < ERRORS_ARRAY_MAX_SIZE THEN
+	fErrors_Array_Size := fErrors_Array_Size + 1;
+END_IF
+
+AddError := TRUE; 
+
+
+
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Auto" Id="{c2e3e495-9b7d-44d8-a7c0-cda29d311d74}">
+      <Declaration><![CDATA[METHOD Auto : BOOL
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[fError_Last_Calc			:= fError;
+fSum_of_Errors_LastTick	:=	fSum_of_Errors;
+
+fError := CalculateError( _fsetpoint := fSetpoint,
+							_fprocessvalue := fProcessValue,
+							bInvertedResponse := stPIDConfig.bInverseResponse );
+
+fSum_of_Errors :=	fSum_of_Errors_LastTick + fError;
+
+IF stPIDConfig.Kc <> 0 THEN
+	PROPORTIONAL(Kc := stPIDConfig.Kc,
+				fError := fError,
+				fOutput_Proportional => fOutput_Proportional);
+ELSE
+	fOutput_Proportional := 0;
+END_IF
+
+IF stPIDConfig.Ti <> T#0MS THEN
+	INTEGRAL( DeltaT 	:= stPIDConfig.tCtrlCycle,
+				Ti		:= stPIDConfig.Ti,
+				Kc		:= stPIDConfig.Kc,
+				Sn		:= fSum_of_Errors,
+				fOutput_Integral => fOutput_Integral );
+ELSE
+	fOutput_Integral := 0;
+END_IF
+
+IF stPIDConfig.Td <> T#0MS THEN
+	DERIVATIVE( DeltaT 				:= stPIDConfig.tCtrlCycle,
+				Td					:= stPIDConfig.Ti,
+				Kc					:= stPIDConfig.Kc,
+				fError				:= fError,
+				fError_Last_Call	:= fError_Last_Calc,
+				fOutput_Derivative 	=> fOutput_Derivative );
+ELSE
+	fOutput_Derivative := 0;
+END_IF
+
+fOutput := fOutput_Proportional + fOutput_Integral + fOutput_Derivative;
+
+IF fOutput > stPIDConfig.fMaxOutput THEN
+	fOutput := stPIDConfig.fMaxOutput;
+ELSIF fOutput < stPIDConfig.fMinOutput THEN
+	fOutput := stPIDConfig.fMinOutput;
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CalculateError" Id="{303e31ea-e2cd-452c-a576-0c45a99a51c0}">
+      <Declaration><![CDATA[METHOD PRIVATE CalculateError : LREAL
+VAR_INPUT
+	_fsetpoint		:	LREAL	:=	0;
+	_fprocessvalue	:	LREAL	:=	0;
+	bInvertedResponse		:	BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF bInvertedResponse THEN
+	CalculateError := _fprocessvalue - _fsetpoint;
+ELSE
+	CalculateError := _fsetpoint - _fprocessvalue;
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="DERIVATIVE" Id="{a18deaed-2737-46e1-8c16-0a7cd42644d3}">
+      <Declaration><![CDATA[METHOD PRIVATE DERIVATIVE : BOOL
+VAR_INPUT
+	fError				:	LREAL;
+	fError_Last_Call	:	LREAL;
+	Td					:	TIME;
+	DeltaT				:	TIME;
+	Kc					:	LREAL;
+END_VAR
+VAR_OUTPUT
+	fOutput_Derivative	:	LREAL;
+END_VAR
+VAR
+	nDeltaT_milliseconds	:	UDINT;
+	nTd_milliseconds		:	UDINT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[nDeltaT_milliseconds	:=	TIME_TO_UDINT(DeltaT);
+nTd_milliseconds		:=	TIME_TO_UDINT(Td);
+
+fOutput_Derivative := Kc * (nTd_milliseconds / nDeltaT_milliseconds * ( fError - fError_Last_Call));]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="INTEGRAL" Id="{0d27f6c5-7470-4c3e-afae-5f4fdcc517b0}">
+      <Declaration><![CDATA[METHOD PRIVATE INTEGRAL : LREAL
+VAR_INPUT
+	DeltaT				:	TIME;  
+	Ti					:	TIME;  //Integral Time
+	Kc					:	LREAL; //Proportional Term
+	Sn					:	LREAL; //Sum of Errors
+END_VAR
+VAR_OUTPUT
+	fOutput_Integral	:	LREAL;
+END_VAR
+VAR
+	nDeltaT_milliseconds	:	UDINT;
+	nTi_milliseconds		:	UDINT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[nDeltaT_milliseconds 	:=	TIME_TO_UDINT(DeltaT);
+nTi_milliseconds		:=	TIME_TO_UDINT(Ti);
+
+fOutput_Integral	:= Kc * (nDeltaT_milliseconds / nTi_milliseconds) * Sn;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="PROPORTIONAL" Id="{9981d6fa-4c52-49d1-aeca-ef2897ea4cf3}">
+      <Declaration><![CDATA[METHOD PRIVATE PROPORTIONAL : BOOL
+VAR_INPUT
+	Kc			:	LREAL;
+	fError		:	LREAL;
+END_VAR
+VAR_OUTPUT
+	fOutput_Proportional	:	LREAL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[fOutput_Proportional	:=	Kc * fError;]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

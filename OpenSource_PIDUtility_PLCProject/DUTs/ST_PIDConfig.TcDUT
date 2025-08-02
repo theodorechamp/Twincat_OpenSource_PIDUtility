@@ -1,0 +1,18 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_PIDConfig" Id="{8b751119-9815-416a-8052-f7f6bd5b30c4}">
+    <Declaration><![CDATA[TYPE ST_PIDConfig :
+STRUCT
+	Kc 					:	REAL	:= 1;
+	Ti					:	TIME	:= T#1M;
+	Td					:	TIME	:= T#0MS;
+	tTaskCycle			:	TIME;
+	tCtrlCycle			:	TIME := T#250MS; //consider renaming
+	fMaxOutput			:	REAL := 1E+38;
+	fMinOutput			:	REAL := -1E+38;
+	bInverseResponse	:	BOOL := FALSE;
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>
